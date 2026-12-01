@@ -1,0 +1,44 @@
+{
+    "acuracia": 0.8997905027932961,
+    "matriz_confusao": [
+        [
+            4407,
+            80
+        ],
+        [
+            494,
+            747
+        ]
+    ],
+    "relatorio": {
+        "Aprovado (0)": {
+            "precision": 0.8992042440318302,
+            "recall": 0.9821707154000445,
+            "f1-score": 0.9388581167447806,
+            "support": 4487.0
+        },
+        "Negado (1)": {
+            "precision": 0.9032648125755743,
+            "recall": 0.6019339242546333,
+            "f1-score": 0.7224371373307543,
+            "support": 1241.0
+        },
+        "accuracy": 0.8997905027932961,
+        "macro avg": {
+            "precision": 0.9012345283037022,
+            "recall": 0.7920523198273389,
+            "f1-score": 0.8306476270377674,
+            "support": 5728.0
+        },
+        "weighted avg": {
+            "precision": 0.9000839866230987,
+            "recall": 0.8997905027932961,
+            "f1-score": 0.891969423404556,
+            "support": 5728.0
+        }
+    },
+    "quantidade_treino": 22910,
+    "quantidade_teste": 5728,
+    "profundidade": 4,
+    "quantidade_folhas": 12
+}

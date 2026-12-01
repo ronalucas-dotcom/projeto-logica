@@ -1,0 +1,34 @@
+|--- numericas__loan_percent_income <= 0.305000
+|   |--- numericas__loan_int_rate <= 14.365000
+|   |   |--- numericas__person_income <= 19996.000000
+|   |   |   |--- numericas__loan_percent_income <= 0.155000
+|   |   |   |   |--- class: 0
+|   |   |   |--- numericas__loan_percent_income >  0.155000
+|   |   |   |   |--- class: 1
+|   |   |--- numericas__person_income >  19996.000000
+|   |   |   |--- categoricas__loan_grade_D <= 0.500000
+|   |   |   |   |--- class: 0
+|   |   |   |--- categoricas__loan_grade_D >  0.500000
+|   |   |   |   |--- class: 1
+|   |--- numericas__loan_int_rate >  14.365000
+|   |   |--- numericas__person_emp_length <= 2.500000
+|   |   |   |--- categoricas__person_home_ownership_RENT <= 0.500000
+|   |   |   |   |--- class: 0
+|   |   |   |--- categoricas__person_home_ownership_RENT >  0.500000
+|   |   |   |   |--- class: 1
+|   |   |--- numericas__person_emp_length >  2.500000
+|   |   |   |--- categoricas__loan_intent_DEBTCONSOLIDATION <= 0.500000
+|   |   |   |   |--- class: 0
+|   |   |   |--- categoricas__loan_intent_DEBTCONSOLIDATION >  0.500000
+|   |   |   |   |--- class: 1
+|--- numericas__loan_percent_income >  0.305000
+|   |--- categoricas__person_home_ownership_RENT <= 0.500000
+|   |   |--- numericas__person_income <= 19900.000000
+|   |   |   |--- class: 1
+|   |   |--- numericas__person_income >  19900.000000
+|   |   |   |--- numericas__loan_int_rate <= 14.310000
+|   |   |   |   |--- class: 0
+|   |   |   |--- numericas__loan_int_rate >  14.310000
+|   |   |   |   |--- class: 1
+|   |--- categoricas__person_home_ownership_RENT >  0.500000
+|   |   |--- class: 1
