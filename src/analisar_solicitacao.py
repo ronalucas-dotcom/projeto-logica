@@ -179,7 +179,6 @@ def coletar_solicitacao(categorias):
         "loan_grade": classificacao_credito,
         "loan_amnt": valor_emprestimo,
         "loan_int_rate": taxa_juros,
-        "loan_percent_income": valor_emprestimo / renda,
         "cb_person_default_on_file": inadimplencia,
         "cb_person_cred_hist_length": historico_credito,
     }
@@ -199,7 +198,6 @@ def main():
         # Organiza as colunas na mesma ordem do treinamento.
         solicitacao = pd.DataFrame(
             [dados],
-            columns=modelo.feature_names_in_,
         )
 
         resultado = prever_com_z3(
@@ -213,7 +211,7 @@ def main():
 
         print(
             "\nRelação empréstimo/renda: "
-            f"{dados['loan_percent_income']:.2%}"
+            f"{dados['loan_amnt'] / dados['person_income']:.2%}"
         )
 
         if resultado == 0:

@@ -13,10 +13,7 @@ from consultas import (
     construir_base,
     analisar_solicitacao,
 )
-from explicar_decisao import (
-    explicar_caminho,
-    buscar_alternativa,
-)
+from explicar_decisao import explicar_decisao
 from otimizar_emprestimo import maximizar_emprestimo
 
 
@@ -38,54 +35,7 @@ def executar_acao(modelo, base, acao, dados):
     if analise["situacao"] not in ("aprovado", "negado"):
         return analise
 
-    # As funções atuais de explicação e alternativa
-    # precisam dos atributos independentes completos.
-    faltantes = [
-        campo
-        for campo in base["variaveis"]
-        if campo != "loan_percent_income"
-        and dados.get(campo) is None
-    ]
-
-    if faltantes:
-        return {
-            "situacao": "informacoes_insuficientes",
-            "decisao_ja_determinada": analise["situacao"],
-            "campos_faltantes_para_esta_funcao": faltantes,
-        }
-
-    classe_arvore, caminho = explicar_caminho(
-        modelo,
-        dados,
-    )
-
-    classe_z3 = (
-        0 if analise["situacao"] == "aprovado" else 1
-    )
-
-    if classe_arvore != classe_z3:
-        raise RuntimeError(
-            "A árvore e o Z3 divergiram. "
-            "Confira a conversão antes de apresentar a explicação."
-        )
-
-    resultado = {
-        "situacao": analise["situacao"],
-        "condicoes_do_caminho": caminho,
-    }
-
-    if acao == "alternativa":
-        if analise["situacao"] == "aprovado":
-            resultado["mensagem"] = (
-                "O pedido já foi aprovado pelo modelo."
-            )
-        else:
-            resultado["alternativa"] = buscar_alternativa(
-                base,
-                dados,
-            )
-
-    return resultado
+    return explicar_decisao(modelo, base, dados, analise["situacao"], acao == "alternativa")
 
 
 def mostrar_dados(dados):

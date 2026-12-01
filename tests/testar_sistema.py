@@ -22,6 +22,8 @@ from consultas import (
 )
 from restricoes import criar_solver
 from otimizar_emprestimo import maximizar_emprestimo
+from main import executar_acao
+from converter_z3 import converter_arvore_para_z3, prever_com_z3
 
 
 class TestarSistema(unittest.TestCase):
@@ -199,6 +201,33 @@ class TestarSistema(unittest.TestCase):
 
                 with self.subTest(no=no, valor=valor):
                     self.assertEqual(obtido, esperado)
+
+    def test_negativa_parcial_tem_justificativa_suficiente(self):
+        dados = {"person_income": 60000, "loan_amnt": 30000, "person_home_ownership": "RENT"}
+        resposta = executar_acao(self.modelo, self.base, "explicar", dados)
+        self.assertEqual(resposta["situacao"], "negado")
+        self.assertEqual(analisar_solicitacao(self.base, resposta["dados_suficientes"])["situacao"], "negado")
+
+    def test_alternativa_quando_reduzir_valor_nao_resolve(self):
+        dados = dict(person_age=30, person_income=60000, person_home_ownership="RENT",
+                     person_emp_length=5, loan_intent="PERSONAL", loan_grade="D",
+                     loan_amnt=15000, loan_int_rate=10, cb_person_default_on_file="N",
+                     cb_person_cred_hist_length=8)
+        resposta = executar_acao(self.modelo, self.base, "alternativa", dados)
+        self.assertEqual(resposta["situacao"], "negado")
+        alternativa = resposta["alternativa"]
+        self.assertEqual(alternativa["situacao"], "alternativa_encontrada")
+        self.assertEqual(alternativa["dados"]["loan_amnt"], 15000)
+        self.assertEqual(len(alternativa["alteracoes"]), 1)
+        self.assertEqual(analisar_solicitacao(self.base, alternativa["dados"])["situacao"], "aprovado")
+
+    def test_consulta_auxiliar_aplica_restricoes(self):
+        estrutura = converter_arvore_para_z3(self.modelo)
+        dados = self.casos_validos[0][0]
+        for revisao in ({"person_income": -1}, {"loan_percent_income": -1},
+                        {"loan_grade": "INVALIDA"}):
+            with self.subTest(revisao=revisao), self.assertRaisesRegex(ValueError, "Restrições"):
+                prever_com_z3(self.modelo, estrutura, pd.DataFrame([{**dados, **revisao}]))
 
     def test_06_confere_valor_maximo(self):
         # Escolhe um caso em que já sabemos existir aprovação.

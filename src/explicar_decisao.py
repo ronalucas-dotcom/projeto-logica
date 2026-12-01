@@ -1,6 +1,8 @@
 from pathlib import Path
 from fractions import Fraction
 
+import json
+
 import joblib
 import pandas as pd
 import z3
@@ -14,27 +16,6 @@ from restricoes import criar_solver
 
 
 PASTA_PROJETO = Path(__file__).resolve().parent.parent
-
-
-def verificar_campos(base, dados):
-    # A relação empréstimo/renda será calculada automaticamente.
-    obrigatorios = [
-        campo
-        for campo in base["variaveis"]
-        if campo != "loan_percent_income"
-    ]
-
-    faltantes = [
-        campo
-        for campo in obrigatorios
-        if dados.get(campo) is None
-    ]
-
-    if faltantes:
-        raise ValueError(
-            "Para explicar um pedido completo, informe: "
-            + ", ".join(faltantes)
-        )
 
 
 def explicar_caminho(modelo, dados):
@@ -90,148 +71,139 @@ def explicar_caminho(modelo, dados):
     return classe, explicacao
 
 
-def buscar_alternativa(base, dados):
-    """
-    Procura um empréstimo menor que seja aprovado.
-    Mantém todos os demais atributos independentes fixos.
-    """
+def explicar_dados_parciais(base, dados, situacao):
+    """Identifica dados que, juntos, tornam impossível a classe oposta."""
     solver = criar_solver(base["restricoes"])
-
     solver.add(*base["regras"])
-
-    # Não fixa o empréstimo nem sua relação com a renda.
-    dados_fixos = {
-        campo: valor
-        for campo, valor in dados.items()
-        if campo not in (
-            "loan_amnt",
-            "loan_percent_income",
-        )
+    adicionar_dados(solver, base, dados)
+    solver.add(base["classificacao"] == (1 if situacao == "aprovado" else 0))
+    resultado = solver.check()
+    if resultado != z3.unsat:
+        raise RuntimeError("Não foi possível confirmar a justificativa da decisão.")
+    nucleo = {str(item) for item in solver.unsat_core()}
+    return {
+        "dados_suficientes": {
+            campo: valor for campo, valor in dados.items()
+            if f"informado_{campo}" in nucleo
+        },
+        "justificativa": "Com esses dados e as regras da árvore, a classificação oposta é impossível.",
     }
 
-    adicionar_dados(solver, base, dados_fixos)
 
-    v = base["variaveis"]
+def valor_da_solucao(valor):
+    if z3.is_string_value(valor):
+        return valor.as_string()
+    if z3.is_int_value(valor):
+        return valor.as_long()
+    fracao = valor.as_fraction()
+    decimal = valor.as_decimal(20)
+    return str(fracao) if decimal.endswith("?") else decimal
 
-    # Representa o valor em centavos inteiros.
-    centavos = z3.Int("alternativa_centavos")
 
-    solver.add(
-        centavos >= 1,
-        v["loan_amnt"] == z3.ToReal(centavos) / 100,
-    )
+def buscar_alternativa(base, dados):
+    """Testa mudanças individuais e, se necessário, mudanças combinadas."""
+    independentes = {
+        campo: valor for campo, valor in dados.items()
+        if campo != "loan_percent_income" and valor is not None
+    }
+    solver = criar_solver(base["restricoes"])
+    solver.add(*base["regras"], base["classificacao"] == 0)
+    variaveis = base["variaveis"]
+    # Prefere manter o pedido original quando a redução não resolve.
+    campos = sorted(independentes, key=lambda campo: campo != "loan_amnt")
+    tentativas = [{campo} for campo in campos] + [set(campos)]
+    for indice, livres in enumerate(tentativas):
+        solver.push()
+        fixos = {k: v for k, v in independentes.items() if k not in livres}
+        adicionar_dados(solver, base, fixos)
+        if "loan_amnt" not in fixos:
+            solver.add(z3.IsInt(variaveis["loan_amnt"] * 100))
+        if indice == 0 and livres == {"loan_amnt"}:
+            solver.add(variaveis["loan_amnt"] < z3.RealVal(str(independentes["loan_amnt"])))
+        estado = solver.check()
+        if estado == z3.sat:
+            modelo = solver.model()
+            alternativa = {
+                campo: fixos[campo] if campo in fixos else
+                valor_da_solucao(modelo.eval(var, model_completion=True))
+                for campo, var in variaveis.items() if campo != "loan_percent_income"
+            }
+            break
+        motivo = solver.reason_unknown() if estado == z3.unknown else None
+        solver.pop()
+    else:
+        if motivo:
+            return {"situacao": "inconclusiva", "motivo": motivo}
+        return {"situacao": "sem_alternativa"}
 
-    original = Fraction(str(dados["loan_amnt"]))
-
-    valor_original = z3.RealVal(
-        f"{original.numerator}/{original.denominator}"
-    )
-
-    solver.add(
-        v["loan_amnt"] < valor_original,
-        base["classificacao"] == 0,
-    )
-
-    resultado = solver.check()
-
-    if resultado == z3.unknown:
-        return {
-            "situacao": "inconclusiva",
-            "motivo": solver.reason_unknown(),
-        }
-
-    if resultado == z3.unsat:
-        return {
-            "situacao": "sem_alternativa",
-            "mensagem": (
-                "Não existe empréstimo menor aprovado "
-                "mantendo os demais dados e os domínios adotados."
-            ),
-        }
-
-    solucao = solver.model()
-
-    quantidade_centavos = solucao.eval(
-        centavos
-    ).as_long()
-
-    # Mantém o valor monetário exato como texto decimal.
-    novo_valor = (
-        f"{quantidade_centavos // 100}."
-        f"{quantidade_centavos % 100:02d}"
-    )
-
-    alternativa = dados_fixos.copy()
-    alternativa["loan_amnt"] = novo_valor
-
-    # Confirma a alternativa usando a consulta principal.
-    confirmacao = analisar_solicitacao(
-        base,
-        alternativa,
-    )
-
+    confirmacao = analisar_solicitacao(base, alternativa)
     if confirmacao["situacao"] != "aprovado":
-        return {
-            "situacao": "erro_de_verificacao",
-            "detalhes": confirmacao,
-        }
+        return {"situacao": "erro_de_verificacao", "detalhes": confirmacao}
+
+    alteracoes = {}
+    for campo, original in independentes.items():
+        novo = alternativa[campo]
+        igual = (original == novo if campo in base["categorias"]
+                 else Fraction(str(original)) == Fraction(str(novo)))
+        if not igual:
+            alteracoes[campo] = {"antes": original, "depois": novo}
+
+    if dados.get("loan_percent_income") is not None:
+        proporcao = Fraction(str(alternativa["loan_amnt"])) / Fraction(str(alternativa["person_income"]))
+        if proporcao != Fraction(str(dados["loan_percent_income"])):
+            alteracoes["loan_percent_income"] = {
+                "antes": dados["loan_percent_income"], "depois": str(proporcao)
+            }
 
     return {
         "situacao": "alternativa_encontrada",
-        "valor_original": str(dados["loan_amnt"]),
-        "novo_valor": novo_valor,
+        "alteracoes": alteracoes,
+        "hipoteses_para_campos_ausentes": {
+            k: v for k, v in alternativa.items() if k not in independentes
+        },
         "dados": alternativa,
+        "valor_original": dados.get("loan_amnt"),
+        "novo_valor": alternativa["loan_amnt"],
     }
 
 
-def explicar_e_buscar(modelo, base, dados):
-    verificar_campos(base, dados)
+def explicar_decisao(modelo, base, dados, situacao, incluir_alternativa):
+    # Com dados parciais, justifica a decisão por consequência lógica.
+    faltantes = [
+        campo
+        for campo in base["variaveis"]
+        if campo != "loan_percent_income"
+        and dados.get(campo) is None
+    ]
 
-    resultado = analisar_solicitacao(base, dados)
-
-    print("\nRESULTADO DA ANÁLISE:")
-    print(resultado)
-
-    if  [resultado["situacao"] not in ("aprovado", "negado")]:
-        return
-
-    classe, caminho = explicar_caminho(
-        modelo,
-        dados,
-    )
-
-    classe_esperada = (
-        0 if resultado["situacao"] == "aprovado" else 1
-    )
-
-    if classe != classe_esperada:
-        raise RuntimeError(
-            "A árvore e o Z3 divergiram. "
-            "Confira a conversão antes de apresentar uma explicação."
-        )
-
-    print("\nCONDIÇÕES QUE LEVARAM À DECISÃO:")
-
-    for condicao in caminho:
-        print("-", condicao)
-
-    if resultado["situacao"] == "aprovado":
-        print("\nO pedido já foi aprovado pelo modelo.")
-        return
-
-    print("\nBUSCANDO UM EMPRÉSTIMO MENOR...")
-
-    alternativa = buscar_alternativa(base, dados)
-
-    if alternativa["situacao"] == "alternativa_encontrada":
-        print(
-            "\nUma alternativa aprovada é solicitar:",
-            alternativa["novo_valor"],
-        )
-        print("Os demais dados foram mantidos.")
-
+    resultado = {"situacao": situacao}
+    if faltantes:
+        resultado.update(explicar_dados_parciais(base, dados, situacao))
     else:
-        print(alternativa)
+        classe, caminho = explicar_caminho(modelo, dados)
+        if classe != (0 if situacao == "aprovado" else 1):
+            raise RuntimeError("A árvore e o Z3 divergiram.")
+        resultado["condicoes_do_caminho"] = caminho
+
+    if incluir_alternativa:
+        if situacao == "aprovado":
+            resultado["mensagem"] = (
+                "O pedido já foi aprovado pelo modelo."
+            )
+        else:
+            resultado["alternativa"] = buscar_alternativa(
+                base,
+                dados,
+            )
+
+    return resultado
+
+
+def explicar_e_buscar(modelo, base, dados):
+    resultado = analisar_solicitacao(base, dados)
+    if resultado["situacao"] in ("aprovado", "negado"):
+        resultado = explicar_decisao(modelo, base, dados, resultado["situacao"], True)
+    print(json.dumps(resultado, ensure_ascii=False, indent=2))
 
 
 def main():
